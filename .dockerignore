@@ -1,0 +1,14 @@
+models/
+tests/
+sql/
+train_models.ipynb
+diagnose_bertweet_tokenizer.py
+test_pg_connection.py
+.env
+.git/
+.gitignore
+__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+README.md

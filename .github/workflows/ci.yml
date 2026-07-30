@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    # A real Postgres instance for this job, not a mock — this means the
+    # DB tests in tests/test_db.py actually run in CI instead of skipping,
+    # unlike a fresh local clone that hasn't run `docker compose up -d db`.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: sentiment_api
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install CPU-only torch
+        # Same reasoning as the Dockerfile: the default PyPI torch wheel
+        # bundles CUDA support that's both unusable and unnecessarily slow
+        # to download on a CI runner with no GPU.
+        run: pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install dependencies
+        run: pip install --no-cache-dir -r requirements.txt ruff
+
+      - name: Lint
+        run: ruff check app/ tests/
+
+      - name: Run tests
+        env:
+          # Points at the Postgres service container above, not the local
+          # dev .env value (which uses "db" as the hostname inside Docker
+          # Compose, or "localhost"/"127.0.0.1" for direct host runs) —
+          # GitHub Actions service containers are reachable at localhost
+          # from the job's steps.
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/sentiment_api
+        run: pytest -v
+        # Note: model-dependent tests in test_model.py and test_api.py will
+        # skip here, since trained model weights (~1.3GB) are intentionally
+        # not committed to the repository or downloaded in CI. DB tests run
+        # for real against the service container above; preprocessing and
+        # validation tests always run regardless of environment.
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        # Verifies the Dockerfile and requirements.txt still produce a
+        # working image on every push — catches breakage (e.g. a dependency
+        # that no longer resolves, a typo in the Dockerfile) immediately,
+        # rather than discovering it next time someone tries to deploy.
+        # No push to a registry here — build-only is enough to validate it.
+        run: docker build -t sentiment-analysis-api:ci .

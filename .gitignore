@@ -1,0 +1,19 @@
+# Model weights — ~1.3GB, regenerated via train_models.ipynb, never committed
+models/
+
+# Secrets — never commit real credentials
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+*.egg-info/
+
+# Local DB artifacts
+*.db
+
+# OS/editor
+.vscode/
+.DS_Store
