@@ -11,9 +11,10 @@ Split deliberately into two groups:
 """
 
 import os
+
 import pytest
 
-from app.model import preprocess_tweet, predict, MODEL_CONFIG
+from app.model import MODEL_CONFIG, predict, preprocess_tweet
 
 MODELS_AVAILABLE = all(
     os.path.isdir(cfg["dir"]) for cfg in MODEL_CONFIG.values()
