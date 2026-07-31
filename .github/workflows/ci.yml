@@ -39,13 +39,17 @@ jobs:
           cache: "pip"
 
       - name: Install CPU-only torch
-        # Same reasoning as the Dockerfile: the default PyPI torch wheel
-        # bundles CUDA support that's both unusable and unnecessarily slow
-        # to download on a CI runner with no GPU.
-        run: pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+        # Same reasoning as the Dockerfile for using the CPU wheel index —
+        # but unlike the Dockerfile, --no-cache-dir is deliberately NOT used
+        # here. In CI, pip's cache is what actions/setup-python's cache: pip
+        # option saves and restores between runs to speed up future builds;
+        # --no-cache-dir would leave that cache folder empty and break the
+        # cache-save step. In the Dockerfile, avoiding the cache is correct
+        # (smaller image); in CI, keeping it is correct (faster subsequent runs).
+        run: pip install torch --index-url https://download.pytorch.org/whl/cpu
 
       - name: Install dependencies
-        run: pip install --no-cache-dir -r requirements.txt ruff
+        run: pip install -r requirements.txt ruff
 
       - name: Lint
         run: ruff check app/ tests/

@@ -335,6 +335,23 @@ instead of skipping gracefully. Fixed by broadening the catch and only
 passing the psycopg2-specific `connect_timeout` argument when the URL is
 actually a Postgres URL.
 
+**Debugging note — CI job failed despite every actual step passing.** The
+first two CI runs on GitHub both showed job failure, but every visible
+step (`Lint`, `Run tests`, installs) showed a green checkmark — the
+failure was in a hidden **"Post Set up Python"** cleanup step, with the
+error `Cache folder path is retrieved for pip but doesn't exist on disk`.
+Cause: `pip install --no-cache-dir` was copied into the workflow from the
+Dockerfile, where avoiding pip's cache is correct (keeps the image small).
+In GitHub Actions, `--no-cache-dir` means pip never populates
+`~/.cache/pip`, so `actions/setup-python`'s `cache: pip` option — which
+saves that folder between runs to speed up future builds — fails trying
+to save a folder that was never created, and that failure marks the whole
+job red even though the actual tests all passed. Fixed by dropping
+`--no-cache-dir` from the CI install steps specifically, while correctly
+keeping it in the Dockerfile — the same flag is right in one context and
+wrong in the other, because the two environments optimize for different
+things (image size vs. repeated-run speed).
+
 ## Roadmap
 
 - [x] Phase 1 — Local model serving via FastAPI (all 3 models, selectable)
