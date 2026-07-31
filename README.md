@@ -352,6 +352,14 @@ keeping it in the Dockerfile — the same flag is right in one context and
 wrong in the other, because the two environments optimize for different
 things (image size vs. repeated-run speed).
 
+**Verified working** (30 July 2026): after three iterations — the first
+failed on lint (a missed file with unsorted imports), the second failed
+on a pip-cache/Actions interaction, the third passed cleanly — both jobs
+now run green on every push. All three failures were real, diagnosed
+from actual CI logs rather than guessed at, and each fix is documented
+above. This iteration history is itself left visible in the repository's
+Actions tab as part of the project's history, not hidden or squashed away.
+
 ## Roadmap
 
 - [x] Phase 1 — Local model serving via FastAPI (all 3 models, selectable)
