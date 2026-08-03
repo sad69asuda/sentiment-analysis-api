@@ -1,0 +1,25 @@
+# Azure deployment variant — bakes model weights into the image.
+#
+# This deliberately differs from the main Dockerfile (which mounts models/
+# as a volume for fast local iteration — see that file's comments and
+# README Phase 4). For a cloud deployment, baking weights in is the
+# simpler, more defensible choice: one immutable artifact to deploy, no
+# separate file-storage service to provision and wire up. Azure Files
+# volume mounts are the more "correct" approach at larger scale or when
+# weights need to update independently of code — documented here as a
+# known tradeoff, not an oversight.
+FROM python:3.11-slim
+
+WORKDIR /app
+
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY app/ ./app/
+COPY models/ ./models/
+
+EXPOSE 8000
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

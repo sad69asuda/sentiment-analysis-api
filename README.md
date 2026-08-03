@@ -5,11 +5,12 @@ A production-style wrapper around three transformer models — **BERTweet**,
 data as part of Kingston University's CI7525 NLP coursework (Group 8).
 Callers can request a single model's prediction or compare all three.
 
-## Status: Phase 5 complete — local serving + tests + DB logging + Docker + CI/CD
+## Status: Phase 6 in progress — Azure deployment verified end to end
 
-Phases 1–5 are done. Every push now runs the test suite against a real
-Postgres service container in GitHub Actions, lints the codebase, and
-verifies the Docker image still builds. Azure deployment is next.
+Phases 1–5 are done. The API is now also deployed to Azure Container Apps,
+backed by Azure Database for PostgreSQL, with a real prediction verified
+logged to the cloud database. The multi-GPU/CPU training comparison
+(the second half of Phase 6) is still to come.
 
 ## Why this project exists
 
@@ -360,6 +361,107 @@ from actual CI logs rather than guessed at, and each fix is documented
 above. This iteration history is itself left visible in the repository's
 Actions tab as part of the project's history, not hidden or squashed away.
 
+## Phase 6 — Azure Deployment
+
+The API is deployed to **Azure Container Apps**, backed by **Azure
+Database for PostgreSQL Flexible Server**, both provisioned via the Azure
+CLI on an Azure for Students subscription.
+
+**Live URL:** `https://sentiment-api-app.calmbeach-15a11a34.germanywestcentral.azurecontainerapps.io`
+
+### Architecture decisions
+
+- **Azure Container Registry (ACR)**, not GitHub Container Registry — simpler
+  credential wiring into Container Apps (registry admin credentials vs. a
+  separate PAT/token setup).
+- **A separate `Dockerfile.azure`** that bakes model weights into the image,
+  rather than reusing the main `Dockerfile`'s volume-mount approach (see
+  Phase 4). This is a deliberate environment-specific tradeoff: local dev
+  optimizes for fast rebuilds via a mounted volume; the cloud deployment
+  optimizes for a single immutable, simple-to-deploy artifact. Azure Files
+  volume mounts would be the more "correct" approach at larger scale, and
+  are noted here as a known limitation, not an oversight.
+- **A managed Postgres server**, not a containerized one, for a more
+  production-realistic setup than Container Apps' more complex persistent-
+  volume story would give for a demo project.
+
+### Region restriction (found early, saved significant time)
+
+The student subscription is restricted by an Azure Policy to exactly five
+regions: `germanywestcentral`, `spaincentral`, `francecentral`,
+`switzerlandnorth`, `swedencentral` — none of the UK/US regions initially
+tried. Rather than continue guessing region names one at a time, the actual
+policy was queried directly:
+`az policy assignment list --query "[?displayName=='Allowed resource deployment regions']"`,
+which returned the exact allowed list immediately. Postgres Flexible Server
+specifically wasn't available in the first allowed region tried
+(`germanywestcentral`) either, despite the region itself being permitted —
+resolved by trying the next region on the list (`francecentral`).
+
+### Debugging note — a red herring, then the real cause
+
+After deployment, `/predict` returned `500 Internal Server Error` on every
+request. Diagnosis required two full iterations:
+
+**First hypothesis (tested, initially seemed to work, later proven not the
+real fix): out-of-memory crash loop.** The container appeared to
+crash-loop (log streaming kept disconnecting with "Kubernetes error
+happened"), and the app loads three transformer models simultaneously —
+a plausible OOM story on the initial 1 CPU / 2GB allocation. CPU/memory
+was doubled to 2 CPU / 4GB. The problem persisted identically afterward,
+which in hindsight should have been the signal to look elsewhere sooner.
+
+**Actual root cause, found by checking revision status directly**
+(`az containerapp revision list ... -o json`): the failing revision's
+`runningStateDetails` read `"1/1 Pending:ImagePullBackOff on legion"` —
+Azure was never able to pull the image at all, meaning every apparent
+"crash" observed was actually a failed *pull*, not a running container
+crashing. There was never a live process to log from, which is also why
+log streaming kept disconnecting with nothing useful captured. Confirmed
+by checking the registry directly (`az acr repository show-tags`), which
+showed only the `latest` tag present — the `:azure` tag referenced by the
+container app had never actually finished pushing, despite an earlier
+`docker push` appearing to run without an explicit error at the time.
+
+**Fix:** re-authenticated to the registry (`az acr login` — the prior
+session token had expired) and re-ran `docker push` to completion, this
+time explicitly confirming the full layer-by-layer push output rather than
+assuming a prior attempt succeeded. Restarting the existing failed
+revision did not pick up the corrected image (Container Apps appears to
+cache a pull-failure state on a given revision); resolved by deploying a
+genuinely new revision (`--revision-suffix v2`), which pulled successfully
+on the first attempt.
+
+**Lesson:** two unrelated problems were in play — a plausible-sounding but
+ultimately incorrect resource-sizing hypothesis, and the real cause
+(an incomplete push, invisible without directly inspecting revision
+provisioning state rather than only the application-level symptom). Fixing
+the wrong hypothesis first is a normal part of debugging distributed
+systems and is documented here rather than edited out, consistent with
+this project's practice of leaving false starts visible (see also Section
+7 of the technical report and the equivalent debugging notes above for
+Phases 1 and 3).
+
+### Verification
+
+A real `/predict` request was sent to the live Azure URL and returned a
+correct result (positive, 99.74% confidence — matching every local and
+Docker Compose test of the same input throughout this project). The
+prediction was then confirmed present in Azure Database for PostgreSQL by
+querying it directly from a local script, connecting to the Azure host the
+same way the deployed app does — proving the full path (Container App →
+Azure Postgres → persisted row) works end to end in the cloud, not just
+locally.
+
+### Cost management
+
+The Postgres server runs on the `Standard_B1ms` Burstable tier (a paid
+tier, low cost per hour) against the $100 Azure for Students credit.
+It is stopped (`az postgres flexible-server stop`) when not actively being
+used and started again before each session, to conserve credit — Azure
+auto-restarts a stopped server after 7 days regardless, as a safeguard
+against permanent data loss from prolonged inactivity.
+
 ## Roadmap
 
 - [x] Phase 1 — Local model serving via FastAPI (all 3 models, selectable)
@@ -367,7 +469,8 @@ Actions tab as part of the project's history, not hidden or squashed away.
 - [x] Phase 3 — PostgreSQL request logging + monitoring queries
 - [x] Phase 4 — Dockerize
 - [x] Phase 5 — GitHub Actions CI/CD
-- [ ] Phase 6 — Azure deployment + multi-GPU training comparison
+- [x] Phase 6a — Azure deployment (done)
+- [ ] Phase 6b — multi-GPU/CPU training-time comparison (not yet started)
 
 ## Original coursework attribution
 
